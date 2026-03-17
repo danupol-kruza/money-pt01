@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบออมเงินห้องเรียน - โรงเรียนประเทียบวิทยาทาน</title>
+    
+    <style>
+        /* กำหนด CSS Variables สำหรับสีเริ่มต้น */
+        :root {
+            --color-primary: #1e3a8a;   /* Blue 900 */
+            --color-secondary: #3b82f6; /* Blue 500 */
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f3f4f6;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        main { flex: 1; }
+        .drag-handle { cursor: grab; }
+        .drag-handle:active { cursor: grabbing; }
+        
+        /* Custom Scrollbar for table */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: var(--color-secondary); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--color-primary); }
+    </style>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        // ให้ Tailwind ดึงสีจาก CSS Variables
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: 'var(--color-primary)',
+                        secondary: 'var(--color-secondary)',
+                        accent: '#f8fafc', // Light gray/blue
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- SweetAlert2 -->
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- SortableJS (For Drag and Drop) -->
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="text-gray-800">
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="fixed inset-0 bg-white/80 backdrop-blur-sm z-50 flex flex-col justify-center items-center transition-opacity duration-300">
+        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-primary mb-4"></div>
+        <h2 class="text-xl font-bold text-primary">กำลังเชื่อมต่อข้อมูล...</h2>
+        <p class="text-gray-500 text-sm mt-2">ดึงข้อมูลจาก Google Sheets</p>
+    </div>
+
+    <!-- Header -->
+    <header class="bg-primary text-white shadow-md transition-colors duration-300">
+        <div class="container mx-auto px-4 py-4 flex justify-between items-center relative">
+            <div class="flex items-center gap-3">
+                <!-- โลโก้แอป (ซ่อนไว้ก่อนถ้าไม่มีลิงก์) -->
+                <img id="app-logo-display" src="" alt="โลโก้โรงเรียน" class="hidden h-12 w-12 object-contain bg-white p-1 rounded-full shadow" onerror="this.classList.add('hidden')">
+                
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-bold">ระบบออมเงินห้องเรียน</h1>
+                    <p class="text-sm md:text-base opacity-80">โรงเรียนประเทียบวิทยาทาน</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-4">
+                <!-- Sync Indicator -->
+                <div id="sync-status" class="hidden text-sm bg-white/20 px-3 py-1 rounded-full items-center gap-2">
+                    <i class="fas fa-sync-alt animate-spin"></i>
+                    <span class="hidden md:inline">กำลังซิงค์...</span>
+                </div>
+                
+                <button onclick="promptAdmin()" class="text-white hover:opacity-80 transition text-2xl" title="ระบบแอดมิน">
+                    <i class="fas fa-cog"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8">
+        
+        <!-- Dashboard Section -->
+        <section class="mb-8 bg-white rounded-xl shadow-lg p-6 border-t-4 border-secondary">
+            <h2 class="text-xl font-bold text-primary border-b pb-2 mb-4"><i class="fas fa-chart-pie mr-2"></i>ภาพรวมการออมเงิน</h2>
+            <div class="flex flex-col md:flex-row items-center justify-center gap-8">
+                <!-- ข้อมูลสรุป -->
+                <div class="text-center md:text-left bg-accent p-6 rounded-xl w-full md:w-auto border border-gray-100 shadow-inner">
+                    <p class="text-gray-500 text-lg mb-1">ยอดเงินรวมทั้งห้อง</p>
+                    <p class="text-4xl font-bold text-secondary mb-3" id="total-balance-display">0 ฿</p>
+                    <div class="w-full h-px bg-gray-200 mb-3"></div>
+                    <p class="text-gray-600">จำนวนนักเรียน: <span id="total-students-display" class="font-bold text-primary text-lg">0</span> คน</p>
+                </div>
+                
+                <!-- กราฟ (กว้าง 300px สูง 300px คงที่) -->
+                <div style="width: 300px; height: 300px; position: relative;">
+                    <canvas id="savingsChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- User View (Student List) -->
+        <section id="user-view" class="bg-white rounded-xl shadow-lg p-6">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-2 mb-4 gap-4">
+                <h2 class="text-xl font-bold text-primary whitespace-nowrap"><i class="fas fa-users mr-2"></i>รายชื่อนักเรียน</h2>
+                
+                <!-- Toolbar: ค้นหา และ รีเฟรช -->
+                <div class="flex w-full md:w-auto gap-2">
+                    <div class="relative flex-1 md:w-64">
+                        <input type="text" id="search-input" onkeyup="filterStudents()" placeholder="ค้นหาชื่อ..." class="w-full border border-gray-300 rounded-lg pl-9 pr-3 py-2 focus:ring-2 focus:ring-secondary focus:outline-none text-sm">
+                        <i class="fas fa-search absolute left-3 top-2.5 text-gray-400"></i>
+                    </div>
+                    <button onclick="forceRefresh()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 rounded-lg transition shadow-sm border border-gray-200 text-sm whitespace-nowrap">
+                        <i class="fas fa-sync-alt mr-1"></i> <span class="hidden sm:inline">รีเฟรช</span>
+                    </button>
+                </div>
+            </div>
+            
+            <!-- ตารางแสดงรายชื่อนักเรียน (แทนที่ Grid เพื่อให้กรอกข้อมูลง่าย) -->
+            <div id="table-container" class="overflow-x-auto bg-white rounded-lg border border-gray-200 shadow-sm">
+                <table class="w-full text-left border-collapse whitespace-nowrap min-w-[600px]">
+                    <thead>
+                        <tr class="bg-blue-50 text-primary border-b border-gray-200">
+                            <th class="p-3 w-16 text-center">ลำดับ</th>
+                            <th class="p-3">ชื่อ-นามสกุล</th>
+                            <th class="p-3 text-right">ยอดคงเหลือ (฿)</th>
+                            <th class="p-3 text-center">ทำรายการ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="student-grid" class="divide-y divide-gray-200">
+                        <!-- Student Rows will be generated here -->
+                    </tbody>
+                </table>
+            </div>
+
+            <div id="no-data-msg" class="text-center text-gray-400 py-10 hidden border border-dashed border-gray-300 rounded-lg mt-4">
+                <i class="fas fa-folder-open text-5xl mb-3 text-gray-300"></i>
+                <p class="text-lg">ยังไม่มีข้อมูลนักเรียน หรือ ไม่พบชื่อที่ค้นหา</p>
+                <p class="text-sm">กรุณาติดต่อแอดมินเพื่อเพิ่มข้อมูล</p>
+            </div>
+        </section>
+
+        <!-- Admin View (Hidden by default) -->
+        <section id="admin-view" class="bg-white rounded-xl shadow-lg p-6 hidden border-2 border-secondary relative overflow-hidden">
+            <!-- Admin Header -->
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-3 mb-5 gap-3">
+                <h2 class="text-2xl font-bold text-red-600 flex items-center">
+                    <i class="fas fa-user-shield mr-2"></i>ระบบจัดการแอดมิน
+                </h2>
+                <button onclick="closeAdmin()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg transition font-medium w-full md:w-auto">
+                    <i class="fas fa-sign-out-alt mr-1"></i> ปิดโหมดแอดมิน
+                </button>
+            </div>
+
+            <!-- Admin Settings: Colors & Logo -->
+            <div class="bg-blue-50 p-4 rounded-lg border border-blue-200 mb-6 shadow-sm">
+                <h3 class="font-bold text-primary mb-3"><i class="fas fa-paint-roller mr-1"></i> ตั้งค่าแอปพลิเคชัน (ตกแต่ง)</h3>
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                    <div class="md:col-span-2">
+                        <label class="block text-sm text-gray-600 mb-1">ลิงก์รูปภาพโลโก้ (URL)</label>
+                        <input type="url" id="config-logo" placeholder="https://example.com/logo.png" class="border rounded px-3 py-2 w-full focus:ring-2 focus:ring-secondary focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm text-gray-600 mb-1">สีหลัก (Header)</label>
+                        <input type="color" id="config-color-primary" class="h-10 w-full cursor-pointer rounded border p-1">
+                    </div>
+                    <div>
+                        <label class="block text-sm text-gray-600 mb-1">สีรอง (ปุ่ม/ไฮไลท์)</label>
+                        <input type="color" id="config-color-secondary" class="h-10 w-full cursor-pointer rounded border p-1">
+                    </div>
+                    <div class="md:col-span-4 flex justify-end">
+                        <button onclick="saveAppSettings()" class="bg-primary hover:opacity-90 text-white px-6 py-2 rounded shadow transition">
+                            <i class="fas fa-save mr-1"></i> บันทึกการตั้งค่า
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Admin Tools: Add & CSV -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+                <!-- Add New Student -->
+                <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 lg:col-span-1 shadow-sm">
+                    <h3 class="font-bold text-gray-700 mb-2"><i class="fas fa-user-plus mr-1"></i> เพิ่มนักเรียนใหม่</h3>
+                    <div class="flex gap-2">
+                        <input type="text" id="new-student-name" placeholder="ชื่อ-นามสกุล" class="border rounded px-3 py-2 w-full focus:ring-2 focus:ring-secondary focus:outline-none">
+                        <button onclick="addStudent()" class="bg-secondary hover:opacity-90 text-white px-4 py-2 rounded transition shadow">เพิ่ม</button>
+                    </div>
+                </div>
+
+                <!-- CSV Management -->
+                <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 lg:col-span-2 shadow-sm flex flex-col justify-center">
+                    <h3 class="font-bold text-gray-700 mb-2"><i class="fas fa-file-csv mr-1"></i> จัดการข้อมูล (CSV)</h3>
+                    <div class="flex flex-wrap gap-2 items-center">
+                        <button onclick="downloadTemplate()" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded transition shadow text-sm flex-1 md:flex-none text-center">
+                            <i class="fas fa-download mr-1"></i> โหลด Template
+                        </button>
+                        
+                        <label class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded cursor-pointer transition shadow text-sm flex-1 md:flex-none text-center">
+                            <i class="fas fa-file-import mr-1"></i> นำเข้า CSV
+                            <input type="file" id="csv-file" accept=".csv" class="hidden" onchange="importCSV(event)">
+                        </label>
+                        
+                        <button onclick="exportCSV()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded transition shadow text-sm flex-1 md:flex-none text-center">
+                            <i class="fas fa-file-export mr-1"></i> ส่งออก CSV
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Admin Student List -->
+            <div class="overflow-x-auto bg-white rounded-lg border border-gray-200 shadow-sm">
+                <table class="w-full text-left border-collapse whitespace-nowrap">
+                    <thead>
+                        <tr class="bg-primary text-white">
+                            <th class="p-3 w-10 text-center"><i class="fas fa-sort"></i></th>
+                            <th class="p-3 w-16 text-center">ลำดับ</th>
+                            <th class="p-3">ชื่อ-นามสกุล</th>
+                            <th class="p-3 text-right">ยอดเงิน (฿)</th>
+                            <th class="p-3 text-center w-32">จัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-student-list" class="divide-y divide-gray-200">
+                        <!-- Admin list will be generated here -->
+                    </tbody>
+                </table>
+            </div>
+            <p class="text-sm text-gray-500 mt-3 bg-gray-50 p-2 rounded inline-block"><i class="fas fa-info-circle text-secondary"></i> ลากไอคอน <i class="fas fa-grip-vertical mx-1"></i> เพื่อสลับตำแหน่งนักเรียน</p>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t py-5 text-center mt-auto shadow-inner">
+        <p class="text-primary font-bold text-lg tracking-wide">เรียนคอมกับครูซา @2026</p>
+    </footer>
+
+    <!-- Application Logic -->
+    <script>
+        // --- State Management ---
+        let students = []; // Data will be loaded from cloud
+        
+        // App Settings
+        let appConfig = JSON.parse(localStorage.getItem('classroom_app_config')) || {
+            primaryColor: '#1e3a8a',
+            secondaryColor: '#3b82f6',
+            logoUrl: ''
+        };
+
+        // --- Google Apps Script API Configuration ---
+        const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxofCbPmZoMVOh3IScOqB8W-B0sqzWhDnJk4TceZoG6d8fI5nRZelBS3VzuKqYUZVQT/exec';
+        let isSyncing = false;
+        let syncTimeout = null;
+
+        let chartInstance = null;
+        let sortableInstance = null;
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', () => {
+            applyConfigToUI();
+            loadDataFromCloud(); // โหลดข้อมูลจาก Google Sheets ทันทีที่เปิดเว็บ
+        });
+
+        // --- Cloud Sync Functions (API) ---
+        async function loadDataFromCloud() {
+            // แสดงหน้าโหลด
+            const overlay = document.getElementById('loading-overlay');
+            overlay.classList.remove('hidden');
+            overlay.style.opacity = '1';
+
+            try {
+                const response = await fetch(GAS_API_URL);
+                const result = await response.json();
+                
+                if (result.status === 'success') {
+                    students = result.data || [];
+                    // Ensure history array exists
+                    students.forEach(s => s.history = s.history || []);
+                    
+                    document.getElementById('search-input').value = ''; // รีเซ็ตการค้นหา
+                    refreshUI();
+                } else {
+                    console.error("Error loading data:", result.message);
+                    Swal.fire('ข้อผิดพลาด', 'ไม่สามารถดึงข้อมูลจากฐานข้อมูลได้', 'error');
+                }
+            } catch (error) {
+                console.error("Fetch error:", error);
+                // Fallback to local data if offline
+                students = JSON.parse(localStorage.getItem('classroom_savings_data_backup')) || [];
+                students.forEach(s => s.history = s.history || []);
+                refreshUI();
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'warning',
+                    title: 'ใช้งานแบบออฟไลน์ (ดึงข้อมูลสำรอง)',
+                    showConfirmButton: false,
+                    timer: 3000
+                });
+            } finally {
+                // Hide loading screen
+                overlay.style.opacity = '0';
+                setTimeout(() => overlay.classList.add('hidden'), 300);
+            }
+        }
+
+        function forceRefresh() {
+            loadDataFromCloud();
+        }
+
+        function saveData() {
+            // 1. บันทึกสำรองไว้ในเครื่องทันทีเพื่อให้ UI ทำงานต่อได้ลื่นไหล
+            localStorage.setItem('classroom_savings_data_backup', JSON.stringify(students));
+            
+            // 2. ซิงค์ไป Google Sheets (ใช้ Debounce ป้องกันการยิง API ถี่เกินไป)
+            triggerCloudSync();
+        }
+
+        function triggerCloudSync() {
+            const syncStatus = document.getElementById('sync-status');
+            syncStatus.classList.remove('hidden');
+            syncStatus.classList.add('flex');
+            
+            if (syncTimeout) clearTimeout(syncTimeout);
+            
+            // รอ 1 วินาที เผื่อผู้ใช้กดทำรายการรัวๆ จะได้รวบส่งทีเดียว (Batch Process)
+            syncTimeout = setTimeout(async () => {
+                isSyncing = true;
+                try {
+                    const response = await fetch(GAS_API_URL, {
+                        method: 'POST',
+                        body: JSON.stringify({ data: students }) // ส่งก้อนข้อมูลทั้งหมดไปเขียนทับ
+                    });
+                    
+                    const result = await response.json();
+                    if (result.status !== 'success') {
+                        throw new Error(result.message);
+                    }
+                } catch (error) {
+                    console.error("Sync failed:", error);
+                    Swal.fire({
+                        toast: true,
+                        position: 'bottom-end',
+                        icon: 'error',
+                        title: 'การซิงค์ข้อมูลล้มเหลว',
+                        showConfirmButton: false,
+                        timer: 3000
+                    });
+                } finally {
+                    isSyncing = false;
+                    syncStatus.classList.add('hidden');
+                    syncStatus.classList.remove('flex');
+                }
+            }, 1000);
+        }
+
+        function refreshUI() {
+            renderUserGrid();
+            filterStudents(); // จัดการสถานะหลังเรนเดอร์หากมีการค้นหาค้างไว้
+            if(!document.getElementById('admin-view').classList.contains('hidden')){
+                renderAdminTable();
+            }
+            updateDashboard();
+        }
+
+        // --- Configuration & Styling Logic ---
+        function applyConfigToUI() {
+            // Apply Colors via CSS Variables
+            document.documentElement.style.setProperty('--color-primary', appConfig.primaryColor);
+            document.documentElement.style.setProperty('--color-secondary', appConfig.secondaryColor);
+
+            // Apply Logo
+            const logoImg = document.getElementById('app-logo-display');
+            if (appConfig.logoUrl && appConfig.logoUrl.trim() !== '') {
+                logoImg.src = appConfig.logoUrl;
+                logoImg.classList.remove('hidden');
+            } else {
+                logoImg.classList.add('hidden');
+            }
+
+            // Update Chart if it exists to match colors
+            if (chartInstance) renderChart();
+        }
+
+        function saveAppSettings() {
+            const logoUrl = document.getElementById('config-logo').value.trim();
+            const primary = document.getElementById('config-color-primary').value;
+            const secondary = document.getElementById('config-color-secondary').value;
+
+            appConfig = {
+                logoUrl: logoUrl,
+                primaryColor: primary,
+                secondaryColor: secondary
+            };
+
+            localStorage.setItem('classroom_app_config', JSON.stringify(appConfig));
+            applyConfigToUI();
+
+            Swal.fire({
+                icon: 'success',
+                title: 'บันทึกการตั้งค่าสำเร็จ',
+                text: 'อัปเดตสีและโลโก้เรียบร้อยแล้ว',
+                timer: 1500,
+                showConfirmButton: false
+            });
+        }
+
+        // --- User View Functions (List Style) ---
+        function renderUserGrid() {
+            const tbody = document.getElementById('student-grid');
+            const tableContainer = document.getElementById('table-container');
+            const noDataMsg = document.getElementById('no-data-msg');
+            
+            tbody.innerHTML = '';
+            
+            if (students.length === 0) {
+                noDataMsg.classList.remove('hidden');
+                tableContainer.classList.add('hidden');
+            } else {
+                noDataMsg.classList.add('hidden');
+                tableContainer.classList.remove('hidden');
+                
+                students.forEach((student, index) => {
+                    const tr = document.createElement('tr');
+                    tr.className = 'hover:bg-blue-50 transition-colors student-row';
+                    tr.dataset.name = student.name.toLowerCase(); // สำหรับค้นหา
+                    
+                    tr.innerHTML = `
+                        <td class="p-3 text-center text-gray-500 font-medium">${index + 1}</td>
+                        <td class="p-3 font-bold text-gray-800 text-lg">${student.name}</td>
+                        <td class="p-3 text-right font-bold text-secondary text-xl">${formatMoney(student.balance)}</td>
+                        <td class="p-3">
+                            <div class="flex justify-center items-center gap-2">
+                                <button onclick="transaction('${student.id}', 'deposit')" class="bg-green-100 text-green-700 hover:bg-green-600 hover:text-white px-3 py-1.5 rounded-lg font-medium transition flex items-center shadow-sm">
+                                    <i class="fas fa-plus mr-1"></i> ฝาก
+                                </button>
+                                <button onclick="transaction('${student.id}', 'withdraw')" class="bg-red-100 text-red-700 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-medium transition flex items-center shadow-sm">
+                                    <i class="fas fa-minus mr-1"></i> ถอน
+                                </button>
+                                <button onclick="viewHistory('${student.id}')" class="bg-blue-100 text-blue-700 hover:bg-blue-600 hover:text-white px-3 py-1.5 rounded-lg font-medium transition flex items-center shadow-sm" title="ประวัติย้อนหลัง">
+                                    <i class="fas fa-history"></i>
+                                </button>
+                            </div>
+                        </td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            }
+        }
+
+        // --- Search Filter ---
+        function filterStudents() {
+            const query = document.getElementById('search-input').value.toLowerCase();
+            const rows = document.querySelectorAll('.student-row');
+            let visibleCount = 0;
+
+            rows.forEach(row => {
+                const name = row.dataset.name;
+                if (name.includes(query)) {
+                    row.style.display = '';
+                    visibleCount++;
+                } else {
+                    row.style.display = 'none';
+                }
+            });
+
+            const noDataMsg = document.getElementById('no-data-msg');
+            const tableContainer = document.getElementById('table-container');
+
+            // แสดง/ซ่อน ตาราง และ ข้อความไม่พบข้อมูล ตามผลการค้นหา
+            if (visibleCount === 0 && students.length > 0) {
+                noDataMsg.classList.remove('hidden');
+                tableContainer.classList.add('hidden');
+            } else if (students.length > 0) {
+                noDataMsg.classList.add('hidden');
+                tableContainer.classList.remove('hidden');
+            }
+        }
+
+        // --- Transaction & History Logic ---
+        function transaction(id, type) {
+            const student = students.find(s => s.id === id);
+            if (!student) return;
+
+            const isDeposit = type === 'deposit';
+            const title = isDeposit ? 'ฝากเงิน' : 'ถอนเงิน';
+            const color = isDeposit ? '#10b981' : '#ef4444'; // Green or Red
+            const maxMsg = isDeposit ? '' : `<br><span class="text-sm text-gray-500">ยอดคงเหลือปัจจุบัน: ${formatMoney(student.balance)} ฿</span>`;
+
+            Swal.fire({
+                title: `${title}`,
+                html: `<div class="text-lg font-bold text-primary mb-2">${student.name}</div>กรุณาระบุจำนวนเงิน${maxMsg}`,
+                input: 'number',
+                inputAttributes: { min: 1, step: 1 },
+                showCancelButton: true,
+                confirmButtonText: 'ยืนยัน',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: color,
+                inputValidator: (value) => {
+                    if (!value || value <= 0) return 'กรุณาระบุจำนวนเงินให้ถูกต้อง!';
+                    if (!isDeposit && parseFloat(value) > student.balance) return 'ยอดเงินคงเหลือไม่เพียงพอ!';
+                }
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    const amount = parseFloat(result.value);
+                    if (isDeposit) {
+                        student.balance += amount;
+                    } else {
+                        student.balance -= amount;
+                    }
+                    
+                    // บันทึกประวัติ (History)
+                    if (!student.history) student.history = [];
+                    student.history.push({
+                        date: new Date().toISOString(),
+                        type: type,
+                        amount: amount,
+                        balanceAfter: student.balance
+                    });
+                    
+                    saveData();
+                    refreshUI();
+                    
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'ทำรายการสำเร็จ!',
+                        html: `<b>${student.name}</b> ${title}จำนวน <b>${formatMoney(amount)}</b> บาท`,
+                        timer: 2000,
+                        showConfirmButton: false
+                    });
+                }
+            });
+        }
+
+        // View History Modal
+        function viewHistory(id) {
+            const student = students.find(s => s.id === id);
+            if (!student) return;
+
+            const history = student.history || [];
+            let htmlContent = '';
+
+            if (history.length === 0) {
+                htmlContent = '<div class="py-6 text-gray-500"><i class="fas fa-box-open text-4xl mb-3 text-gray-300"></i><p>ยังไม่มีประวัติการทำรายการ</p></div>';
+            } else {
+                // สร้างตารางประวัติ โดยแสดงข้อมูลล่าสุดไว้บนสุด
+                const rows = history.slice().reverse().map(record => {
+                    const dateObj = new Date(record.date);
+                    const dateStr = dateObj.toLocaleDateString('th-TH');
+                    const timeStr = dateObj.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+                    const isDep = record.type === 'deposit';
+                    const sign = isDep ? '+' : '-';
+                    const colorClass = isDep ? 'text-green-600' : 'text-red-600';
+                    const icon = isDep ? '<i class="fas fa-arrow-down"></i> ฝาก' : '<i class="fas fa-arrow-up"></i> ถอน';
+
+                    return `
+                        <tr class="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                            <td class="py-3 px-2 text-sm text-gray-600">${dateStr} <span class="text-xs text-gray-400 block">${timeStr} น.</span></td>
+                            <td class="py-3 px-2 font-medium ${colorClass}">${icon}</td>
+                            <td class="py-3 px-2 text-right font-bold ${colorClass}">${sign}${formatMoney(record.amount)}</td>
+                            <td class="py-3 px-2 text-right text-gray-500 text-sm">${formatMoney(record.balanceAfter)}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                htmlContent = `
+                    <div class="max-h-80 overflow-y-auto text-left -mx-4 px-4">
+                        <table class="w-full text-sm">
+                            <thead class="bg-gray-100 sticky top-0 shadow-sm">
+                                <tr>
+                                    <th class="py-2 px-2 font-semibold text-gray-600">วันเวลา</th>
+                                    <th class="py-2 px-2 font-semibold text-gray-600">รายการ</th>
+                                    <th class="py-2 px-2 font-semibold text-gray-600 text-right">จำนวน</th>
+                                    <th class="py-2 px-2 font-semibold text-gray-600 text-right">คงเหลือ</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${rows}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            }
+
+            Swal.fire({
+                title: `<div class="text-xl font-bold text-primary"><i class="fas fa-history mr-2"></i>ประวัติของ</div><div class="text-base text-gray-600 mt-1">${student.name}</div>`,
+                html: htmlContent,
+                width: '600px',
+                showConfirmButton: true,
+                confirmButtonText: 'ปิดหน้าต่าง',
+                confirmButtonColor: appConfig.primaryColor,
+            });
+        }
+
+        // --- Dashboard & Chart ---
+        function updateDashboard() {
+            const totalBalance = students.reduce((sum, student) => sum + student.balance, 0);
+            document.getElementById('total-balance-display').textContent = `${formatMoney(totalBalance)} ฿`;
+            document.getElementById('total-students-display').textContent = students.length;
+
+            renderChart();
+        }
+
+        function renderChart() {
+            const ctx = document.getElementById('savingsChart').getContext('2d');
+            const labels = students.map(s => s.name);
+            const data = students.map(s => s.balance);
+            const hasData = data.some(b => b > 0);
+            
+            // Generate colors based on Primary & Secondary theme + variations
+            const baseColors = [
+                appConfig.primaryColor, 
+                appConfig.secondaryColor, 
+                '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f43f5e', '#84cc16', '#14b8a6'
+            ];
+            
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            chartInstance = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: hasData ? labels : ['ไม่มีข้อมูล'],
+                    datasets: [{
+                        data: hasData ? data : [1],
+                        backgroundColor: hasData ? baseColors : ['#e5e7eb'],
+                        borderWidth: 2,
+                        borderColor: '#ffffff',
+                        hoverOffset: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '65%', // Make doughnut thinner
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    if (!hasData) return ' 0 ฿';
+                                    return ` ${context.label}: ${formatMoney(context.raw)} ฿`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // --- Admin Functions ---
+        function promptAdmin() {
+            Swal.fire({
+                title: 'เข้าสู่ระบบจัดการ',
+                input: 'password',
+                inputPlaceholder: 'รหัสผ่านแอดมิน (1234)',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-sign-in-alt"></i> เข้าสู่ระบบ',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: appConfig.primaryColor,
+                preConfirm: (password) => {
+                    if (password === '1234') return true;
+                    Swal.showValidationMessage('รหัสผ่านไม่ถูกต้อง');
+                    return false;
+                }
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    // Populate config inputs
+                    document.getElementById('config-logo').value = appConfig.logoUrl || '';
+                    document.getElementById('config-color-primary').value = appConfig.primaryColor;
+                    document.getElementById('config-color-secondary').value = appConfig.secondaryColor;
+
+                    document.getElementById('user-view').classList.add('hidden');
+                    document.getElementById('admin-view').classList.remove('hidden');
+                    
+                    renderAdminTable(); // Render table before init sortable
+                    initSortable(); 
+                }
+            });
+        }
+
+        function closeAdmin() {
+            document.getElementById('admin-view').classList.add('hidden');
+            document.getElementById('user-view').classList.remove('hidden');
+            refreshUI();
+        }
+
+        function addStudent() {
+            const nameInput = document.getElementById('new-student-name');
+            const name = nameInput.value.trim();
+            
+            if (!name) {
+                Swal.fire({icon: 'warning', title: 'แจ้งเตือน', text: 'กรุณากรอกชื่อนักเรียน'});
+                return;
+            }
+
+            students.push({
+                id: 'std_' + Date.now(),
+                name: name,
+                balance: 0,
+                history: []
+            });
+
+            saveData();
+            renderAdminTable();
+            updateDashboard();
+            nameInput.value = '';
+            
+            Swal.fire({ icon: 'success', title: 'เพิ่มรายชื่อสำเร็จ', timer: 1000, showConfirmButton: false });
+        }
+
+        function renderAdminTable() {
+            const tbody = document.getElementById('admin-student-list');
+            tbody.innerHTML = '';
+            
+            if(students.length === 0){
+                tbody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-gray-500">ไม่มีข้อมูลนักเรียน</td></tr>`;
+                return;
+            }
+
+            students.forEach((student, index) => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-blue-50 bg-white transition border-b border-gray-100 group';
+                tr.dataset.id = student.id;
+                
+                tr.innerHTML = `
+                    <td class="p-3 text-gray-300 group-hover:text-secondary drag-handle text-center cursor-grab active:cursor-grabbing"><i class="fas fa-grip-vertical text-lg"></i></td>
+                    <td class="p-3 font-medium text-gray-500 text-center">${index + 1}</td>
+                    <td class="p-3">
+                        <span id="name-text-${student.id}" class="font-medium text-gray-700">${student.name}</span>
+                        <input type="text" id="name-input-${student.id}" class="hidden border-2 border-secondary rounded px-2 py-1 w-full focus:outline-none" value="${student.name}">
+                    </td>
+                    <td class="p-3 text-right font-bold text-secondary text-lg">${formatMoney(student.balance)}</td>
+                    <td class="p-3 text-center">
+                        <button onclick="toggleEdit('${student.id}')" id="edit-btn-${student.id}" class="bg-blue-100 text-blue-600 hover:bg-blue-200 p-2 rounded-lg mx-1 transition" title="แก้ไข">
+                            <i class="fas fa-edit"></i>
+                        </button>
+                        <button onclick="saveEdit('${student.id}')" id="save-btn-${student.id}" class="hidden bg-green-100 text-green-600 hover:bg-green-200 p-2 rounded-lg mx-1 transition" title="บันทึก">
+                            <i class="fas fa-check"></i>
+                        </button>
+                        <button onclick="deleteStudent('${student.id}')" class="bg-red-100 text-red-600 hover:bg-red-200 p-2 rounded-lg mx-1 transition" title="ลบ">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function toggleEdit(id) {
+            document.getElementById(`name-text-${id}`).classList.add('hidden');
+            document.getElementById(`name-input-${id}`).classList.remove('hidden');
+            document.getElementById(`edit-btn-${id}`).classList.add('hidden');
+            document.getElementById(`save-btn-${id}`).classList.remove('hidden');
+            document.getElementById(`name-input-${id}`).focus();
+        }
+
+        function saveEdit(id) {
+            const newName = document.getElementById(`name-input-${id}`).value.trim();
+            if (!newName) {
+                Swal.fire('แจ้งเตือน', 'ชื่อไม่สามารถเป็นค่าว่างได้', 'warning');
+                return;
+            }
+
+            const index = students.findIndex(s => s.id === id);
+            if (index !== -1) {
+                students[index].name = newName;
+                saveData();
+                renderAdminTable();
+            }
+        }
+
+        function deleteStudent(id) {
+            const student = students.find(s => s.id === id);
+            
+            Swal.fire({
+                title: 'ยืนยันการลบข้อมูล?',
+                html: `ต้องการลบ <b>${student.name}</b> ใช่หรือไม่?<br><span class="text-red-500 text-sm mt-1 inline-block"><i class="fas fa-exclamation-triangle"></i> หากลบแล้วยอดเงิน (${formatMoney(student.balance)} ฿) จะหายไปด้วย</span>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#9ca3af',
+                confirmButtonText: '<i class="fas fa-trash"></i> ใช่, ลบเลย',
+                cancelButtonText: 'ยกเลิก'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    students = students.filter(s => s.id !== id);
+                    saveData();
+                    renderAdminTable();
+                    updateDashboard();
+                    Swal.fire({ icon: 'success', title: 'ลบข้อมูลแล้ว', timer: 1000, showConfirmButton: false });
+                }
+            });
+        }
+
+        function initSortable() {
+            const tbody = document.getElementById('admin-student-list');
+            if (sortableInstance) sortableInstance.destroy();
+            
+            sortableInstance = new Sortable(tbody, {
+                handle: '.drag-handle',
+                animation: 200,
+                ghostClass: 'bg-blue-100',
+                onEnd: function (evt) {
+                    const newIndex = evt.newIndex;
+                    const oldIndex = evt.oldIndex;
+                    if(newIndex === oldIndex) return;
+
+                    const movedItem = students.splice(oldIndex, 1)[0];
+                    students.splice(newIndex, 0, movedItem);
+                    
+                    saveData();
+                    renderAdminTable(); 
+                },
+            });
+        }
+
+        // --- CSV Operations ---
+        function downloadTemplate() {
+            const bom = "\uFEFF";
+            const csvContent = "ชื่อ-นามสกุล\nด.ช. สมชาย รักเรียน\nด.ญ. สมหญิง ขยันดี";
+            const blob = new Blob([bom + csvContent], { type: 'text/csv;charset=utf-8;' });
+            triggerDownload(blob, "template_นักเรียน.csv");
+        }
+
+        function exportCSV() {
+            if (students.length === 0) {
+                Swal.fire('แจ้งเตือน', 'ไม่มีข้อมูลให้ส่งออก', 'info');
+                return;
+            }
+            const bom = "\uFEFF";
+            let csvContent = "ลำดับ,ชื่อ-นามสกุล,ยอดเงินออม\n";
+            
+            students.forEach((s, index) => {
+                const safeName = s.name.replace(/"/g, '""');
+                csvContent += `${index + 1},"${safeName}",${s.balance}\n`;
+            });
+
+            const blob = new Blob([bom + csvContent], { type: 'text/csv;charset=utf-8;' });
+            triggerDownload(blob, "ข้อมูลการออมเงิน.csv");
+        }
+
+        function triggerDownload(blob, filename) {
+            const link = document.createElement("a");
+            if (link.download !== undefined) {
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", filename);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        }
+
+        function importCSV(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                const lines = text.split(/\r\n|\n/);
+                let addedCount = 0;
+
+                for (let i = 1; i < lines.length; i++) {
+                    const line = lines[i].trim();
+                    if (!line) continue;
+
+                    let name = line;
+                    let balance = 0;
+
+                    if (line.includes(',')) {
+                        const parts = line.split(',');
+                        if (parts.length >= 2) {
+                            name = parts[1].replace(/^"|"$/g, '');
+                            if (parts.length >= 3 && !isNaN(parts[2])) {
+                                balance = parseFloat(parts[2]);
+                            }
+                        } else {
+                            name = parts[0];
+                        }
+                    }
+
+                    if (name) {
+                        students.push({
+                            id: 'std_' + Date.now() + Math.floor(Math.random() * 10000),
+                            name: name.trim(),
+                            balance: balance,
+                            history: [] // กำหนดให้มี history ว่างตอนนำเข้า
+                        });
+                        addedCount++;
+                    }
+                }
+
+                if (addedCount > 0) {
+                    saveData();
+                    renderAdminTable();
+                    updateDashboard();
+                    Swal.fire('สำเร็จ', `นำเข้าข้อมูล ${addedCount} รายการเรียบร้อย`, 'success');
+                } else {
+                    Swal.fire('ข้อผิดพลาด', 'ไม่พบข้อมูลในไฟล์ หรือรูปแบบไม่ถูกต้อง', 'error');
+                }
+                event.target.value = '';
+            };
+            reader.readAsText(file);
+        }
+
+        function formatMoney(amount) {
+            return amount.toLocaleString('th-TH');
+        }
+
+    </script>
+</body>
+</html>
